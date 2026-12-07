@@ -69,7 +69,7 @@ python main.py
 *(atau `python poeditor_downloader.py`)*
 
 Menu yang tersedia:
-1. **Extract & gabung localization ke satu JSON (pilih project)** — pilih project yang tersedia di akun POEditor, pilih bahasa, (opsional) petakan kode bahasa (default `id:id-ID,en:en-ID,en-us:en-ID`), pantau progress bar unduhan, lalu simpan ke `language_packs/<nama_project>.json` dengan format:
+1. **Extract & gabung localization ke satu JSON (1 project)** — pilih project yang tersedia di akun POEditor, pilih bahasa, (opsional) petakan kode bahasa (default `id:id-ID,en:en-ID,en-us:en-ID`), pantau progress bar unduhan, lalu simpan ke `language_packs/<nama_project>.json` dengan format:
    ```json
    {
      "id-ID": {
@@ -80,8 +80,9 @@ Menu yang tersedia:
      }
    }
    ```
-2. **Lihat daftar project & bahasa** — cek semua project dan persentase terjemahan.
-3. **Keluar** — menutup program.
+2. **Extract & gabung localization dari 2 project ke satu JSON** — pilih 2 project POEditor berbeda, pilih bahasa dari masing-masing project, lalu gabungkan hasilnya menjadi satu file JSON (`language_packs/<Project1>_<Project2>.json`).
+3. **Lihat daftar project & bahasa** — cek semua project dan persentase terjemahan.
+4. **Keluar** — menutup program.
 
 ### 2. Mode CLI Langsung (Non-Interaktif / CI-CD)
 

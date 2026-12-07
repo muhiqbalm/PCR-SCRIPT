@@ -10,12 +10,15 @@ import poeditor_downloader
 from poeditor_sync import (
     POEditorClient,
     POEditorConfig,
+    build_multi_project_output_path,
     build_project_output_path,
     extract_and_merge_localizations,
+    extract_and_merge_projects,
     extract_localization,
     main,
     merge_local_json_files,
     merge_localizations,
+    merge_multi_project_localizations,
     parse_language_mapping,
     parse_localization_json,
     run_interactive_menu,
@@ -363,7 +366,7 @@ class TestPOEditorInteractiveMenu(unittest.TestCase):
 
             merged_out = tmp_path / "combined.json"
             # Tekan Enter pada pemetaan bahasa -> otomatis pakai default id:id-ID,en:en-ID
-            answers = iter(["1", "1", "", "", str(merged_out), "3"])
+            answers = iter(["1", "1", "", "", str(merged_out), "4"])
             prompts_seen: list[str] = []
 
             def fake_input(prompt_text: str) -> str:
@@ -389,7 +392,7 @@ class TestPOEditorInteractiveMenu(unittest.TestCase):
 
             # Ketik 'none' -> tanpa pemetaan (pakai kode asli id & en)
             plain_out = tmp_path / "plain.json"
-            answers_none = iter(["1", "1", "", "none", str(plain_out), "3"])
+            answers_none = iter(["1", "1", "", "none", str(plain_out), "4"])
             run_interactive_menu(
                 config=cfg,
                 client=client,
@@ -405,7 +408,7 @@ class TestPOEditorInteractiveMenu(unittest.TestCase):
             )
 
             # Tekan Enter pada file output -> otomatis pakai nama project: PCR_Project.json
-            answers_default_name = iter(["1", "1", "", "", "", "3"])
+            answers_default_name = iter(["1", "1", "", "", "", "4"])
             run_interactive_menu(
                 config=cfg,
                 client=client,
@@ -506,7 +509,82 @@ class TestPOEditorInteractiveMenu(unittest.TestCase):
                 },
             )
 
-    def test_menu_option_2_list_project_languages_and_option_3_exit(self):
+    def test_menu_option_2_extract_and_merge_two_projects(self):
+        self.assertEqual(
+            build_multi_project_output_path(Path("language_packs"), ["Maverick R5", "Core App"]),
+            Path("language_packs/Maverick_R5_Core_App.json"),
+        )
+        merged_dicts = merge_multi_project_localizations([
+            {"id-ID": {"a": "1", "nested": {"x": "1"}}, "en-ID": {"a": "one"}},
+            {"id-ID": {"b": "2", "nested": {"y": "2"}}, "en-ID": {"b": "two"}},
+        ])
+        self.assertEqual(
+            merged_dicts,
+            {
+                "id-ID": {"a": "1", "b": "2", "nested": {"x": "1", "y": "2"}},
+                "en-ID": {"a": "one", "b": "two"},
+            },
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            cfg = make_test_config(tmp_path, require_project_id=False, POEDITOR_PROJECT_ID="")
+            client = POEditorClient(cfg)
+            client.get_projects = MagicMock(
+                return_value=[
+                    {"id": 101, "name": "Maverick R5"},
+                    {"id": 202, "name": "Core App"},
+                ]
+            )
+
+            def fake_languages():
+                if cfg.project_id == "101":
+                    return [
+                        {"code": "id-ID", "name": "Indonesian", "percentage": 100.0},
+                        {"code": "en-us", "name": "English", "percentage": 100.0},
+                    ]
+                return [
+                    {"code": "id", "name": "Indonesian", "percentage": 100.0},
+                    {"code": "en", "name": "English", "percentage": 100.0},
+                ]
+
+            client.get_project_languages = MagicMock(side_effect=fake_languages)
+            client.export_language = MagicMock(
+                side_effect=lambda language_code, **kwargs: (
+                    f"https://cdn.example/{cfg.project_id}/{language_code}.json"
+                )
+            )
+            payloads = {
+                "https://cdn.example/101/id-ID.json": b'{"p1": "Satu"}',
+                "https://cdn.example/101/en-us.json": b'{"p1": "One"}',
+                "https://cdn.example/202/id.json": b'{"p2": "Dua"}',
+                "https://cdn.example/202/en.json": b'{"p2": "Two"}',
+            }
+            client.download_file = MagicMock(side_effect=lambda url: payloads[url])
+
+            # Menu 2 -> pilih project 1 -> Enter semua bahasa -> pilih project 1 (ditolak, pilih 2)
+            # -> Enter semua bahasa -> Enter default mapping -> Enter default filename -> Menu 4 keluar
+            answers = iter(["2", "1", "", "1", "2", "", "", "", "4"])
+            outputs: list[str] = []
+            run_interactive_menu(
+                config=cfg,
+                client=client,
+                input_func=lambda _: next(answers),
+                print_func=outputs.append,
+            )
+
+            self.assertTrue(any("tidak boleh sama" in line for line in outputs))
+            combined_path = tmp_path / "Maverick_R5_Core_App.json"
+            self.assertTrue(combined_path.exists())
+            self.assertEqual(
+                json.loads(combined_path.read_text(encoding="utf-8")),
+                {
+                    "id-ID": {"p1": "Satu", "p2": "Dua"},
+                    "en-ID": {"p1": "One", "p2": "Two"},
+                },
+            )
+
+    def test_menu_option_3_list_project_languages_and_option_4_exit(self):
         with tempfile.TemporaryDirectory() as tmp:
             cfg = make_test_config(Path(tmp), require_project_id=False, POEDITOR_PROJECT_ID="")
             client = POEditorClient(cfg)
@@ -519,7 +597,7 @@ class TestPOEditorInteractiveMenu(unittest.TestCase):
             )
 
             outputs: list[str] = []
-            answers = iter(["9", "2", "1", "3"])
+            answers = iter(["9", "3", "1", "4"])
             run_interactive_menu(
                 config=cfg,
                 client=client,
@@ -528,7 +606,7 @@ class TestPOEditorInteractiveMenu(unittest.TestCase):
             )
 
             self.assertEqual(cfg.project_id, "777")
-            self.assertTrue(any("angka 1 sampai 3" in line for line in outputs))
+            self.assertTrue(any("angka 1 sampai 4" in line for line in outputs))
             self.assertTrue(any("[id-ID] Indonesian — 100.0%" in line for line in outputs))
             self.assertTrue(any("Terima kasih" in line for line in outputs))
 

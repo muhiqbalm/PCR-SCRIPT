@@ -172,6 +172,53 @@ def build_project_output_path(
     return output_dir / f"{stem}{ext}"
 
 
+def build_multi_project_output_path(
+    output_dir: Path,
+    project_names: list[str],
+    extension: str = ".json",
+) -> Path:
+    """Bangun path file output JSON dari gabungan beberapa nama project."""
+    parts = [sanitize_filename(name, fallback="") for name in project_names]
+    parts = [part for part in parts if part]
+    stem = "_".join(parts) if parts else "merged_projects"
+    ext = extension if extension.startswith(".") else f".{extension}"
+    return output_dir / f"{stem}{ext}"
+
+
+def _deep_merge_dicts(target: dict[str, Any], incoming: dict[str, Any]) -> int:
+    """Gabungkan dict incoming ke target secara rekursif. Mengembalikan jumlah key yang tertimpa."""
+    overwritten = 0
+    for key, value in incoming.items():
+        if key in target and isinstance(target[key], dict) and isinstance(value, dict):
+            overwritten += _deep_merge_dicts(target[key], value)
+        else:
+            if key in target:
+                overwritten += 1
+            target[key] = value
+    return overwritten
+
+
+def merge_multi_project_localizations(
+    project_localizations: list[dict[str, dict[str, Any]]],
+) -> dict[str, dict[str, Any]]:
+    """
+    Gabungkan hasil localization dari beberapa project menjadi satu dictionary:
+    {"id-ID": {...}, "en-ID": {...}}.
+    Project berikutnya akan menimpa key yang sama jika terjadi duplikasi.
+    """
+    merged: dict[str, dict[str, Any]] = {}
+    for proj_idx, per_lang in enumerate(project_localizations, start=1):
+        for lang_code, entries in per_lang.items():
+            if lang_code not in merged:
+                merged[lang_code] = {}
+            overwritten = _deep_merge_dicts(merged[lang_code], entries)
+            if overwritten:
+                logger.warning(
+                    f"⚠️  Project #{proj_idx} menimpa {overwritten} key yang sama pada bahasa '{lang_code}'."
+                )
+    return merged
+
+
 def save_merged_localization(merged_data: dict[str, dict[str, Any]], output_file: Path) -> Path:
     """Simpan hasil gabungan localization ke file JSON dengan indentasi rapi."""
     output_file.parent.mkdir(parents=True, exist_ok=True)
@@ -269,6 +316,66 @@ def extract_and_merge_localizations(
     effective_mapping = language_mapping if language_mapping is not None else config.language_mapping
     merged = merge_localizations(per_language, language_mapping=effective_mapping)
 
+    if output_file:
+        save_merged_localization(merged, output_file)
+
+    return merged
+
+
+def extract_and_merge_projects(
+    config: POEditorConfig,
+    client: POEditorClient,
+    project_specs: list[dict[str, Any]],
+    language_mapping: Optional[dict[str, str]] = None,
+    export_type: str = "key_value_json",
+    output_file: Optional[Path] = None,
+    fallback_language: Optional[str] = None,
+    filters: Optional[list[str]] = None,
+    tags: Optional[list[str]] = None,
+    skip_failed: bool = False,
+) -> dict[str, dict[str, Any]]:
+    """
+    Ekstrak localization dari beberapa project POEditor lalu gabungkan menjadi 1 JSON.
+
+    Args:
+        project_specs: List dict berisi minimal {"id": "<project_id>"} dan opsional
+                       "name" serta "languages" (list[str] atau None untuk semua bahasa).
+    """
+    if not project_specs:
+        return {}
+
+    prev_project_id = config.project_id
+    per_project_results: list[dict[str, dict[str, Any]]] = []
+
+    try:
+        total_projects = len(project_specs)
+        for idx, spec in enumerate(project_specs, start=1):
+            project_id = str(spec["id"])
+            project_name = spec.get("name") or project_id
+            project_languages = spec.get("languages")
+
+            config.project_id = project_id
+            logger.info("=" * 60)
+            logger.info(f"Project [{idx}/{total_projects}]: {project_name} (ID: {project_id})")
+            logger.info("=" * 60)
+
+            project_data = extract_and_merge_localizations(
+                config=config,
+                client=client,
+                languages=project_languages,
+                language_mapping=language_mapping,
+                export_type=export_type,
+                output_file=None,
+                fallback_language=fallback_language,
+                filters=filters,
+                tags=tags,
+                skip_failed=skip_failed,
+            )
+            per_project_results.append(project_data)
+    finally:
+        config.project_id = prev_project_id
+
+    merged = merge_multi_project_localizations(per_project_results)
     if output_file:
         save_merged_localization(merged, output_file)
 

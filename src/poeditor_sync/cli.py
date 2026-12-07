@@ -14,8 +14,10 @@ from .config import (
     parse_language_mapping,
 )
 from .extractor import (
+    build_multi_project_output_path,
     build_project_output_path,
     extract_and_merge_localizations,
+    extract_and_merge_projects,
     merge_local_json_files,
     print_summary,
     run_download,
@@ -46,6 +48,7 @@ def select_project(
     config: POEditorConfig,
     input_func=input,
     print_func=print,
+    title: str = "DAFTAR PROJECT POEDITOR TERSEDIA",
 ) -> Optional[dict[str, Any]]:
     """Tampilkan daftar project POEditor yang tersedia dan minta pengguna memilih."""
     projects = client.get_projects()
@@ -55,7 +58,7 @@ def select_project(
 
     default_idx: Optional[int] = None
     print_func("\n" + "-" * 60)
-    print_func("  DAFTAR PROJECT POEDITOR TERSEDIA")
+    print_func(f"  {title}")
     print_func("-" * 60)
     for idx, project in enumerate(projects, start=1):
         pid = str(project.get("id", ""))
@@ -179,18 +182,19 @@ def run_interactive_menu(
         print_func("\n" + "=" * 60)
         print_func("  POEditor Localization Manager — Menu Utama")
         print_func("=" * 60)
-        print_func("  1. Extract & gabung localization ke satu JSON (pilih project)")
-        print_func("  2. Lihat daftar project & bahasa")
-        print_func("  3. Keluar")
+        print_func("  1. Extract & gabung localization ke satu JSON (1 project)")
+        print_func("  2. Extract & gabung localization dari 2 project ke satu JSON")
+        print_func("  3. Lihat daftar project & bahasa")
+        print_func("  4. Keluar")
         print_func("=" * 60)
 
         try:
-            choice = input_func("Pilih menu [1-3]: ").strip()
+            choice = input_func("Pilih menu [1-4]: ").strip()
         except (EOFError, KeyboardInterrupt):
             print_func("\nKeluar dari program.")
             break
 
-        if choice == "3":
+        if choice == "4":
             print_func("Terima kasih, sampai jumpa!")
             break
 
@@ -245,6 +249,98 @@ def run_interactive_menu(
                 print_func(f"❌ Gagal mengekstrak & menggabungkan localization: {e}")
 
         elif choice == "2":
+            projects = client.get_projects()
+            if len(projects) < 2:
+                print_func("⚠️  Minimal dibutuhkan 2 project di akun POEditor untuk fitur ini.")
+                continue
+
+            project1 = select_project(
+                client,
+                config,
+                input_func=input_func,
+                print_func=print_func,
+                title="PILIH PROJECT PERTAMA (1/2)",
+            )
+            if not project1:
+                continue
+
+            p1_id = str(project1.get("id", ""))
+            p1_name = str(project1.get("name", p1_id))
+            config.project_id = p1_id
+            print_func(f"→ Project 1 dipilih: {p1_name} (ID: {p1_id})")
+            p1_languages = select_languages_prompt(client, input_func=input_func, print_func=print_func)
+            if not p1_languages:
+                continue
+
+            project2: Optional[dict[str, Any]] = None
+            while True:
+                candidate = select_project(
+                    client,
+                    config,
+                    input_func=input_func,
+                    print_func=print_func,
+                    title="PILIH PROJECT KEDUA (2/2)",
+                )
+                if not candidate:
+                    break
+                if str(candidate.get("id", "")) == p1_id:
+                    print_func("⚠️  Project kedua tidak boleh sama dengan project pertama. Pilih project lain.")
+                    continue
+                project2 = candidate
+                break
+
+            if not project2:
+                continue
+
+            p2_id = str(project2.get("id", ""))
+            p2_name = str(project2.get("name", p2_id))
+            config.project_id = p2_id
+            print_func(f"→ Project 2 dipilih: {p2_name} (ID: {p2_id})")
+            p2_languages = select_languages_prompt(client, input_func=input_func, print_func=print_func)
+            if not p2_languages:
+                continue
+
+            default_mapping = config.language_mapping or dict(DEFAULT_LANGUAGE_MAPPING)
+            lang_mapping = _prompt_language_mapping(
+                default_mapping, input_func=input_func, print_func=print_func
+            )
+            default_output = config.merged_output_file or build_multi_project_output_path(
+                config.output_dir,
+                [p1_name, p2_name],
+            )
+            raw_output = input_func(
+                f"File JSON output [Enter = {default_output}]: "
+            ).strip()
+            output_file = Path(raw_output) if raw_output else default_output
+
+            merge_export_type = (
+                config.export_type
+                if config.export_type in {"key_value_json", "json"}
+                else "key_value_json"
+            )
+            try:
+                merged = extract_and_merge_projects(
+                    config=config,
+                    client=client,
+                    project_specs=[
+                        {"id": p1_id, "name": p1_name, "languages": p1_languages},
+                        {"id": p2_id, "name": p2_name, "languages": p2_languages},
+                    ],
+                    language_mapping=lang_mapping,
+                    export_type=merge_export_type,
+                    output_file=output_file,
+                    fallback_language=fallback_language,
+                    filters=filters,
+                    tags=tags,
+                )
+                print_func(
+                    f"✅ Berhasil ekstrak & gabung 2 project ({p1_name} + {p2_name}) "
+                    f"dengan {len(merged)} bahasa ({', '.join(merged.keys())}) ke '{output_file}'."
+                )
+            except Exception as e:
+                print_func(f"❌ Gagal mengekstrak & menggabungkan 2 project: {e}")
+
+        elif choice == "3":
             project = select_project(client, config, input_func=input_func, print_func=print_func)
             if not project:
                 continue
@@ -258,7 +354,7 @@ def run_interactive_menu(
                 print_func(f"  • [{lang.get('code')}] {lang.get('name')} — {pct:.1f}%")
 
         else:
-            print_func("❌ Pilihan menu tidak valid. Silakan pilih angka 1 sampai 3.")
+            print_func("❌ Pilihan menu tidak valid. Silakan pilih angka 1 sampai 4.")
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
