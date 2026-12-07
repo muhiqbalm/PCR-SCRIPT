@@ -1,0 +1,8 @@
+# ==============================================================================
+# requirements.txt
+# Dependensi Python untuk skrip POEditor Language Pack Downloader
+# Install dengan: pip install -r requirements.txt
+# ==============================================================================
+
+requests>=2.31.0
+python-dotenv>=1.0.0

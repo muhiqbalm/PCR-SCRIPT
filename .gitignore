@@ -1,0 +1,13 @@
+# Environment & secrets
+.env
+
+# Python artifacts
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Logs & generated outputs
+logs/
+*.log
+language_packs/

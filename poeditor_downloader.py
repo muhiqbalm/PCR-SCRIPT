@@ -1,0 +1,33 @@
+"""Wrapper kompatibilitas untuk menjalankan CLI lewat `python poeditor_downloader.py`."""
+
+import sys
+from pathlib import Path
+
+SRC_DIR = Path(__file__).resolve().parent / "src"
+if str(SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(SRC_DIR))
+
+from poeditor_sync import (  # noqa: E402, F401
+    FORMAT_TO_EXTENSION,
+    POEditorClient,
+    POEditorConfig,
+    build_arg_parser,
+    extract_and_merge_localizations,
+    extract_localization,
+    main,
+    merge_local_json_files,
+    merge_localizations,
+    parse_language_mapping,
+    parse_localization_json,
+    prepare_output_directory,
+    print_summary,
+    run_download,
+    run_interactive_menu,
+    save_language_file,
+    save_merged_localization,
+    select_languages_prompt,
+    select_project,
+)
+
+if __name__ == "__main__":
+    main()
