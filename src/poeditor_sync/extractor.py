@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
@@ -145,6 +146,30 @@ def merge_localizations(
         merged[target_code].update(entries)
 
     return merged
+
+
+def sanitize_filename(name: str, fallback: str = "localization") -> str:
+    """
+    Bersihkan nama project agar aman dijadikan nama file lintas OS (khususnya Windows).
+    Contoh: 'PCR / Mobile App' -> 'PCR_Mobile_App'.
+    """
+    cleaned = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", name.strip())
+    cleaned = re.sub(r"\s+", "_", cleaned)
+    cleaned = re.sub(r"_+", "_", cleaned).strip(" ._")
+    return cleaned or fallback
+
+
+def build_project_output_path(
+    output_dir: Path,
+    project_name: Optional[str] = None,
+    project_id: Optional[str] = None,
+    extension: str = ".json",
+) -> Path:
+    """Bangun path file output JSON berdasarkan nama project (fallback ke ID / localization)."""
+    fallback = f"project_{project_id}" if project_id else "localization"
+    stem = sanitize_filename(project_name or "", fallback=fallback)
+    ext = extension if extension.startswith(".") else f".{extension}"
+    return output_dir / f"{stem}{ext}"
 
 
 def save_merged_localization(merged_data: dict[str, dict[str, Any]], output_file: Path) -> Path:

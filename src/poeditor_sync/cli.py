@@ -14,6 +14,7 @@ from .config import (
     parse_language_mapping,
 )
 from .extractor import (
+    build_project_output_path,
     extract_and_merge_localizations,
     merge_local_json_files,
     print_summary,
@@ -209,7 +210,11 @@ def run_interactive_menu(
             lang_mapping = _prompt_language_mapping(
                 default_mapping, input_func=input_func, print_func=print_func
             )
-            default_output = config.merged_output_file or (config.output_dir / "localization.json")
+            default_output = config.merged_output_file or build_project_output_path(
+                config.output_dir,
+                project_name=project.get("name"),
+                project_id=config.project_id,
+            )
             raw_output = input_func(
                 f"File JSON output [Enter = {default_output}]: "
             ).strip()
@@ -275,7 +280,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--output-file",
         type=Path,
         default=None,
-        help="Path file JSON gabungan (default: POEDITOR_MERGED_FILE atau <output_dir>/localization.json).",
+        help="Path file JSON gabungan (default: POEDITOR_MERGED_FILE atau <output_dir>/<nama_project>.json).",
     )
     parser.add_argument(
         "--languages",
@@ -356,7 +361,11 @@ def main(argv: Optional[list[str]] = None) -> None:
         target_output = (
             args.output_file
             or config.merged_output_file
-            or (config.output_dir / "localization.json")
+            or build_project_output_path(
+                config.output_dir,
+                project_name=client.get_project_name(),
+                project_id=config.project_id,
+            )
         )
         merge_export_type = (
             args.export_type

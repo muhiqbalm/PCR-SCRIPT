@@ -1,3 +1,4 @@
+import io
 import json
 import os
 import tempfile
@@ -9,6 +10,7 @@ import poeditor_downloader
 from poeditor_sync import (
     POEditorClient,
     POEditorConfig,
+    build_project_output_path,
     extract_and_merge_localizations,
     extract_localization,
     main,
@@ -17,9 +19,11 @@ from poeditor_sync import (
     parse_language_mapping,
     parse_localization_json,
     run_interactive_menu,
+    sanitize_filename,
     select_languages_prompt,
     select_project,
 )
+from poeditor_sync.client import format_bytes, render_progress_line
 
 
 def make_test_config(
@@ -397,6 +401,108 @@ class TestPOEditorInteractiveMenu(unittest.TestCase):
                 {
                     "id": {"ok": "Ya"},
                     "en": {"ok": "Yes"},
+                },
+            )
+
+            # Tekan Enter pada file output -> otomatis pakai nama project: PCR_Project.json
+            answers_default_name = iter(["1", "1", "", "", "", "3"])
+            run_interactive_menu(
+                config=cfg,
+                client=client,
+                input_func=lambda _: next(answers_default_name),
+                print_func=lambda _: None,
+            )
+            project_named_file = tmp_path / "PCR_Project.json"
+            self.assertTrue(project_named_file.exists())
+            self.assertEqual(
+                json.loads(project_named_file.read_text(encoding="utf-8")),
+                {
+                    "id-ID": {"ok": "Ya"},
+                    "en-ID": {"ok": "Yes"},
+                },
+            )
+
+    def test_sanitize_filename_and_project_output_path(self):
+        self.assertEqual(sanitize_filename("PCR / Mobile: App*"), "PCR_Mobile_App")
+        self.assertEqual(sanitize_filename("   ???   ", fallback="project_1"), "project_1")
+        out = build_project_output_path(Path("language_packs"), project_name="wondr App", project_id="7717")
+        self.assertEqual(out, Path("language_packs/wondr_App.json"))
+
+    def test_download_file_streams_with_progress_bar(self):
+        self.assertEqual(format_bytes(512), "512 B")
+        self.assertEqual(format_bytes(2048), "2.00 KB")
+        self.assertIn("50.0%", render_progress_line(50, 100, width=10, unicode_blocks=True))
+        self.assertIn("100.0%", render_progress_line(150, 100, width=10, unicode_blocks=False))
+        self.assertIn("Mengunduh...", render_progress_line(1024, None, step=1))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = make_test_config(Path(tmp))
+            stream = io.StringIO()
+            client = POEditorClient(cfg, show_progress=True, progress_stream=stream)
+
+            mock_response = MagicMock()
+            mock_response.headers = {"Content-Length": "10"}
+            mock_response.iter_content.return_value = [b"12345", b"67890"]
+            client.session.get = MagicMock(return_value=mock_response)
+
+            seen_progress: list[tuple[int, int | None]] = []
+            content = client.download_file(
+                "https://cdn.example/id-ID.json",
+                progress_callback=lambda done, total: seen_progress.append((done, total)),
+            )
+            self.assertEqual(content, b"1234567890")
+            self.assertEqual(seen_progress, [(5, 10), (10, 10)])
+            self.assertIn("50.0%", stream.getvalue())
+            self.assertIn("100.0%", stream.getvalue())
+
+    def test_cli_merge_uses_project_name_when_output_not_specified(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            env = {
+                "POEDITOR_API_TOKEN": "test_token_1234567890",
+                "POEDITOR_PROJECT_ID": "12345",
+                "POEDITOR_EXPORT_TYPE": "key_value_json",
+                "POEDITOR_OUTPUT_DIR": str(tmp_path),
+                "POEDITOR_MERGED_FILE": "",
+            }
+
+            with (
+                patch.dict(os.environ, env, clear=False),
+                patch("poeditor_sync.cli.configure_logging"),
+                patch.object(
+                    POEditorClient,
+                    "get_projects",
+                    return_value=[{"id": 12345, "name": "My Awesome Project"}],
+                ),
+                patch.object(
+                    POEditorClient,
+                    "get_project_languages",
+                    return_value=[{"code": "id-ID", "name": "Indonesian"}, {"code": "en-us", "name": "English"}],
+                ),
+                patch.object(
+                    POEditorClient,
+                    "export_language",
+                    side_effect=lambda language_code, **kwargs: f"https://cdn.example/{language_code}.json",
+                ),
+                patch.object(
+                    POEditorClient,
+                    "download_file",
+                    side_effect=lambda url: (
+                        b'{"hello": "Halo"}' if "id-ID" in url else b'{"hello": "Hello"}'
+                    ),
+                ),
+            ):
+                with self.assertRaises(SystemExit) as ctx:
+                    main(["--merge"])
+                self.assertEqual(ctx.exception.code, 0)
+
+            expected_path = tmp_path / "My_Awesome_Project.json"
+            self.assertTrue(expected_path.exists())
+            self.assertEqual(
+                json.loads(expected_path.read_text(encoding="utf-8")),
+                {
+                    "id-ID": {"hello": "Halo"},
+                    "en-ID": {"hello": "Hello"},
                 },
             )
 

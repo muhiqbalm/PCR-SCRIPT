@@ -1,8 +1,9 @@
 """Client HTTP untuk berinteraksi dengan POEditor API v2."""
 
 import logging
+import sys
 import time
-from typing import Any, Optional
+from typing import Any, Callable, Optional, TextIO
 
 import requests
 
@@ -18,11 +19,59 @@ from .config import (
 logger = logging.getLogger(__name__)
 
 
+def format_bytes(num_bytes: int) -> str:
+    """Format ukuran byte menjadi B, KB, MB, atau GB yang mudah dibaca."""
+    size = float(max(0, num_bytes))
+    for unit in ("B", "KB", "MB", "GB"):
+        if size < 1024 or unit == "GB":
+            return f"{int(size)} B" if unit == "B" else f"{size:.2f} {unit}"
+        size /= 1024
+    return f"{num_bytes} B"
+
+
+def _supports_unicode_bar(stream: TextIO) -> bool:
+    encoding = getattr(stream, "encoding", None) or "utf-8"
+    try:
+        "█░".encode(encoding)
+        return True
+    except (UnicodeEncodeError, LookupError):
+        return False
+
+
+def render_progress_line(
+    downloaded: int,
+    total: Optional[int],
+    width: int = 24,
+    unicode_blocks: bool = True,
+    step: int = 0,
+) -> str:
+    """Bangun string satu baris progress bar untuk unduhan file."""
+    if total and total > 0:
+        ratio = min(downloaded / total, 1.0)
+        filled = int(width * ratio)
+        fill_char, empty_char = ("█", "░") if unicode_blocks else ("#", "-")
+        bar = fill_char * filled + empty_char * (width - filled)
+        pct = ratio * 100
+        return f"     [{bar}] {pct:5.1f}% ({format_bytes(downloaded)} / {format_bytes(total)})"
+
+    spinner_frames = "|/-\\"
+    spinner = spinner_frames[step % len(spinner_frames)]
+    return f"     [{spinner}] Mengunduh... {format_bytes(downloaded)}"
+
+
 class POEditorClient:
     """Client untuk berinteraksi dengan POEditor API v2."""
 
-    def __init__(self, config: POEditorConfig):
+    def __init__(
+        self,
+        config: POEditorConfig,
+        show_progress: bool = True,
+        progress_stream: Optional[TextIO] = None,
+    ):
         self.config = config
+        self.show_progress = show_progress
+        self.progress_stream = progress_stream
+        self._projects_cache: Optional[list[dict[str, Any]]] = None
         self.session = requests.Session()
         self.session.headers.update({"User-Agent": "POEditorDownloader/1.0 (Python)"})
 
@@ -100,10 +149,24 @@ class POEditorClient:
             )
         return ""
 
-    def get_projects(self) -> list[dict[str, Any]]:
+    def get_projects(self, refresh: bool = False) -> list[dict[str, Any]]:
         """Ambil daftar semua project yang dapat diakses oleh API token."""
-        response = self._post("projects/list", {})
-        return response.get("result", {}).get("projects", [])
+        if self._projects_cache is None or refresh:
+            response = self._post("projects/list", {})
+            self._projects_cache = response.get("result", {}).get("projects", [])
+        return self._projects_cache
+
+    def get_project_name(self, project_id: Optional[str] = None) -> Optional[str]:
+        """Cari nama project berdasarkan project_id (default: config.project_id)."""
+        target_id = str(project_id or self.config.project_id or "").strip()
+        if not target_id:
+            return None
+        projects = self.get_projects()
+        for project in projects:
+            if str(project.get("id", "")) == target_id:
+                name = project.get("name")
+                return str(name) if name else None
+        return None
 
     def verify_credentials(self, require_project_id: bool = True) -> bool:
         """Verifikasi bahwa API token valid dan (jika diminta) project ID dapat diakses."""
@@ -196,12 +259,50 @@ class POEditorClient:
             )
         return download_url
 
-    def download_file(self, url: str) -> bytes:
-        """Unduh file dari URL sementara POEditor CDN."""
+    def download_file(
+        self,
+        url: str,
+        progress_callback: Optional[Callable[[int, Optional[int]], None]] = None,
+    ) -> bytes:
+        """Unduh file dari URL sementara POEditor CDN dengan progress bar streaming."""
         try:
-            response = self.session.get(url, timeout=REQUEST_TIMEOUT_SECONDS)
+            response = self.session.get(url, timeout=REQUEST_TIMEOUT_SECONDS, stream=True)
             response.raise_for_status()
-            return response.content
+
+            raw_length = response.headers.get("Content-Length", "").strip()
+            total_bytes: Optional[int] = (
+                int(raw_length) if raw_length.isdigit() and int(raw_length) > 0 else None
+            )
+
+            stream = self.progress_stream or sys.stdout
+            unicode_ok = _supports_unicode_bar(stream)
+            buffer = bytearray()
+            downloaded = 0
+            step = 0
+
+            for chunk in response.iter_content(chunk_size=16384):
+                if not chunk:
+                    continue
+                buffer.extend(chunk)
+                downloaded += len(chunk)
+                step += 1
+                if progress_callback:
+                    progress_callback(downloaded, total_bytes)
+                if self.show_progress:
+                    line = render_progress_line(
+                        downloaded, total_bytes, unicode_blocks=unicode_ok, step=step
+                    )
+                    stream.write(f"\r{line}")
+                    stream.flush()
+
+            if self.show_progress and downloaded > 0:
+                final_line = render_progress_line(
+                    downloaded, total_bytes or downloaded, unicode_blocks=unicode_ok, step=step
+                )
+                stream.write(f"\r{final_line}\n")
+                stream.flush()
+
+            return bytes(buffer)
         except requests.HTTPError as e:
             raise requests.HTTPError(
                 f"Gagal mengunduh file dari CDN: {e.response.status_code}"

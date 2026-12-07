@@ -4,6 +4,7 @@ from .cli import build_arg_parser, configure_logging, main, run_interactive_menu
 from .client import POEditorClient
 from .config import FORMAT_TO_EXTENSION, POEditorConfig, parse_language_mapping
 from .extractor import (
+    build_project_output_path,
     extract_and_merge_localizations,
     extract_localization,
     merge_local_json_files,
@@ -12,6 +13,7 @@ from .extractor import (
     prepare_output_directory,
     print_summary,
     run_download,
+    sanitize_filename,
     save_language_file,
     save_merged_localization,
 )
@@ -21,6 +23,7 @@ __all__ = [
     "POEditorClient",
     "POEditorConfig",
     "build_arg_parser",
+    "build_project_output_path",
     "configure_logging",
     "extract_and_merge_localizations",
     "extract_localization",
@@ -33,6 +36,7 @@ __all__ = [
     "print_summary",
     "run_download",
     "run_interactive_menu",
+    "sanitize_filename",
     "save_language_file",
     "save_merged_localization",
     "select_languages_prompt",

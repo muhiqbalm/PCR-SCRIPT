@@ -69,7 +69,7 @@ python main.py
 *(atau `python poeditor_downloader.py`)*
 
 Menu yang tersedia:
-1. **Extract & gabung localization ke satu JSON (pilih project)** — pilih project yang tersedia di akun POEditor, pilih bahasa, (opsional) petakan kode bahasa, lalu simpan menjadi format:
+1. **Extract & gabung localization ke satu JSON (pilih project)** — pilih project yang tersedia di akun POEditor, pilih bahasa, (opsional) petakan kode bahasa (default `id:id-ID,en:en-ID,en-us:en-ID`), pantau progress bar unduhan, lalu simpan ke `language_packs/<nama_project>.json` dengan format:
    ```json
    {
      "id-ID": {
