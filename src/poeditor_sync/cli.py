@@ -1,12 +1,13 @@
 """Antarmuka CLI dan menu interaktif POEditor Localization Manager."""
 
 import argparse
+from datetime import datetime
 import logging
 import sys
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
-from .client import POEditorClient
+from .client import POEditorClient, format_bytes
 from .config import (
     DEFAULT_LANGUAGE_MAPPING,
     DEFAULT_LOG_FILE,
@@ -21,6 +22,14 @@ from .extractor import (
     merge_local_json_files,
     print_summary,
     run_download,
+)
+from .oracle_db import (
+    OracleConfig,
+    OracleLanguagePackRepository,
+    ensure_maverick_target,
+    format_connection_test_result,
+    format_insert_preview,
+    is_maverick_name,
 )
 
 logger = logging.getLogger(__name__)
@@ -168,6 +177,148 @@ def _prompt_language_mapping(
             print_func(f"❌ {e}")
 
 
+def select_local_json_file(
+    output_dir: Path,
+    input_func=input,
+    print_func=print,
+    only_maverick: bool = True,
+) -> Optional[Path]:
+    """Tampilkan daftar file JSON di direktori output dan minta pengguna memilih satu file."""
+    all_json_files = (
+        sorted(output_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if output_dir.exists()
+        else []
+    )
+    json_files = (
+        [p for p in all_json_files if is_maverick_name(p.stem)]
+        if only_maverick
+        else all_json_files
+    )
+    hidden_count = len(all_json_files) - len(json_files)
+
+    print_func("\n" + "-" * 60)
+    title_suffix = " (KHUSUS MAVERICK)" if only_maverick else ""
+    print_func(f"  DAFTAR FILE JSON DI '{output_dir}'{title_suffix}")
+    print_func("-" * 60)
+    if json_files:
+        for idx, file_path in enumerate(json_files, start=1):
+            stat = file_path.stat()
+            modified = datetime.fromtimestamp(stat.st_mtime).strftime("%Y-%m-%d %H:%M")
+            print_func(f"  {idx}. {file_path.name} ({format_bytes(stat.st_size)} | {modified})")
+    else:
+        empty_msg = (
+            "  (Belum ada file JSON Maverick di direktori ini)"
+            if only_maverick
+            else "  (Belum ada file .json di direktori ini)"
+        )
+        print_func(empty_msg)
+    if hidden_count > 0:
+        print_func(f"  ℹ️  {hidden_count} file non-Maverick disembunyikan (belum didukung untuk DB).")
+    print_func("  0. Kembali ke menu utama")
+    print_func("-" * 60)
+
+    while True:
+        choice = input_func(
+            "Pilih nomor file (atau masukkan path file JSON manual): "
+        ).strip()
+        if choice == "0":
+            return None
+        if not choice:
+            print_func("❌ Pilihan tidak boleh kosong.")
+            continue
+        if choice.isdigit():
+            idx = int(choice)
+            if 1 <= idx <= len(json_files):
+                return json_files[idx - 1]
+            print_func("❌ Nomor file tidak valid.")
+            continue
+
+        manual_path = Path(choice)
+        if manual_path.exists() and manual_path.is_file():
+            if only_maverick and not is_maverick_name(manual_path.stem):
+                print_func(
+                    f"❌ File '{manual_path.name}' bukan project Maverick. "
+                    "Insert ke Oracle DB saat ini hanya diizinkan untuk project Maverick."
+                )
+                continue
+            return manual_path
+        print_func(f"❌ File tidak ditemukan: '{manual_path}'.")
+
+
+def prompt_and_insert_to_oracle(
+    json_path: Path,
+    input_func=input,
+    print_func=print,
+    oracle_repo_factory: Optional[Callable[[], OracleLanguagePackRepository]] = None,
+    auto_confirm: bool = False,
+    project_names: Optional[list[str]] = None,
+) -> bool:
+    """
+    Validasi JSON Maverick, tampilkan preview insert (termasuk LANGUAGE_VERSION terbaru dari Oracle DB),
+    lalu minta konfirmasi pengguna sebelum melakukan INSERT.
+    """
+    try:
+        ensure_maverick_target(json_path, project_names=project_names)
+        repo = (
+            oracle_repo_factory()
+            if oracle_repo_factory is not None
+            else OracleLanguagePackRepository(OracleConfig())
+        )
+        preview = repo.preview_insert(json_path)
+    except Exception as e:
+        print_func(f"❌ Gagal menyiapkan preview Oracle DB: {e}")
+        return False
+
+    print_func(format_insert_preview(preview))
+
+    if not auto_confirm:
+        confirm = input_func("Lanjutkan INSERT ke Oracle DB? [y/N]: ").strip().lower()
+        if confirm not in {"y", "yes", "ya"}:
+            print_func("ℹ️  Insert ke Oracle DB dibatalkan.")
+            return False
+
+    try:
+        result = repo.insert_language_pack(
+            json_path,
+            payload_bytes=preview.get("_payload_bytes_data"),
+        )
+        app_summary = (
+            f" | {result['app_table']}.LANGUAGE_PACK_VERSION={result['language_version']} "
+            f"({result.get('updated_app_rows', 0)} row)"
+            if result.get("app_table")
+            else ""
+        )
+        print_func(
+            f"✅ Berhasil INSERT ke {result['table']} | "
+            f"LANGUAGE_VERSION={result['language_version']} | VERSION={result['version']}"
+            f"{app_summary}."
+        )
+        return True
+    except Exception as e:
+        print_func(f"❌ Gagal INSERT ke Oracle DB: {e}")
+        return False
+
+
+def test_oracle_connection(
+    print_func=print,
+    oracle_repo_factory: Optional[Callable[[], OracleLanguagePackRepository]] = None,
+) -> bool:
+    """Uji koneksi ke Oracle DB menggunakan konfigurasi di .env."""
+    try:
+        repo = (
+            oracle_repo_factory()
+            if oracle_repo_factory is not None
+            else OracleLanguagePackRepository(OracleConfig())
+        )
+        result = repo.test_connection()
+    except Exception as e:
+        print_func(f"❌ Gagal terhubung ke Oracle DB: {e}")
+        return False
+
+    print_func(format_connection_test_result(result))
+    return bool(result.get("table_accessible") and result.get("app_table_accessible", True))
+
+
 def run_interactive_menu(
     config: POEditorConfig,
     client: POEditorClient,
@@ -176,6 +327,7 @@ def run_interactive_menu(
     tags: Optional[list[str]] = None,
     input_func=input,
     print_func=print,
+    oracle_repo_factory: Optional[Callable[[], OracleLanguagePackRepository]] = None,
 ) -> None:
     """Jalankan menu interaktif CLI agar pengguna dapat memilih aksi dan project POEditor."""
     while True:
@@ -184,17 +336,19 @@ def run_interactive_menu(
         print_func("=" * 60)
         print_func("  1. Extract & gabung localization ke satu JSON (1 project)")
         print_func("  2. Extract & gabung localization dari 2 project ke satu JSON")
-        print_func("  3. Lihat daftar project & bahasa")
-        print_func("  4. Keluar")
+        print_func("  3. Insert file JSON Maverick dari language_packs/ ke Oracle DB")
+        print_func("  4. Test koneksi ke Oracle DB")
+        print_func("  5. Lihat daftar project & bahasa")
+        print_func("  6. Keluar")
         print_func("=" * 60)
 
         try:
-            choice = input_func("Pilih menu [1-4]: ").strip()
+            choice = input_func("Pilih menu [1-6]: ").strip()
         except (EOFError, KeyboardInterrupt):
             print_func("\nKeluar dari program.")
             break
 
-        if choice == "4":
+        if choice == "6":
             print_func("Terima kasih, sampai jumpa!")
             break
 
@@ -245,6 +399,24 @@ def run_interactive_menu(
                     f"✅ Berhasil ekstrak & gabung {len(merged)} bahasa "
                     f"({', '.join(merged.keys())}) ke '{output_file}'."
                 )
+                project_name = str(project.get("name", ""))
+                if is_maverick_name(project_name) and is_maverick_name(output_file.stem):
+                    ask_insert = input_func(
+                        "Insert hasil JSON Maverick ini ke Oracle DB sekarang? [y/N]: "
+                    ).strip().lower()
+                    if ask_insert in {"y", "yes", "ya"}:
+                        prompt_and_insert_to_oracle(
+                            output_file,
+                            input_func=input_func,
+                            print_func=print_func,
+                            oracle_repo_factory=oracle_repo_factory,
+                            project_names=[project_name],
+                        )
+                else:
+                    print_func(
+                        f"ℹ️  Insert Oracle DB saat ini hanya aktif untuk project Maverick "
+                        f"(project '{project_name}' belum didukung)."
+                    )
             except Exception as e:
                 print_func(f"❌ Gagal mengekstrak & menggabungkan localization: {e}")
 
@@ -337,10 +509,50 @@ def run_interactive_menu(
                     f"✅ Berhasil ekstrak & gabung 2 project ({p1_name} + {p2_name}) "
                     f"dengan {len(merged)} bahasa ({', '.join(merged.keys())}) ke '{output_file}'."
                 )
+                if (
+                    is_maverick_name(p1_name)
+                    and is_maverick_name(p2_name)
+                    and is_maverick_name(output_file.stem)
+                ):
+                    ask_insert = input_func(
+                        "Insert hasil JSON Maverick ini ke Oracle DB sekarang? [y/N]: "
+                    ).strip().lower()
+                    if ask_insert in {"y", "yes", "ya"}:
+                        prompt_and_insert_to_oracle(
+                            output_file,
+                            input_func=input_func,
+                            print_func=print_func,
+                            oracle_repo_factory=oracle_repo_factory,
+                            project_names=[p1_name, p2_name],
+                        )
+                else:
+                    print_func(
+                        f"ℹ️  Insert Oracle DB saat ini hanya aktif untuk project Maverick "
+                        f"('{p1_name} + {p2_name}' belum didukung)."
+                    )
             except Exception as e:
                 print_func(f"❌ Gagal mengekstrak & menggabungkan 2 project: {e}")
 
         elif choice == "3":
+            chosen_json = select_local_json_file(
+                config.output_dir, input_func=input_func, print_func=print_func
+            )
+            if not chosen_json:
+                continue
+            prompt_and_insert_to_oracle(
+                chosen_json,
+                input_func=input_func,
+                print_func=print_func,
+                oracle_repo_factory=oracle_repo_factory,
+            )
+
+        elif choice == "4":
+            test_oracle_connection(
+                print_func=print_func,
+                oracle_repo_factory=oracle_repo_factory,
+            )
+
+        elif choice == "5":
             project = select_project(client, config, input_func=input_func, print_func=print_func)
             if not project:
                 continue
@@ -354,7 +566,7 @@ def run_interactive_menu(
                 print_func(f"  • [{lang.get('code')}] {lang.get('name')} — {pct:.1f}%")
 
         else:
-            print_func("❌ Pilihan menu tidak valid. Silakan pilih angka 1 sampai 4.")
+            print_func("❌ Pilihan menu tidak valid. Silakan pilih angka 1 sampai 6.")
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -371,6 +583,22 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--merge",
         action="store_true",
         help="Ekstrak localization dan gabungkan menjadi satu file JSON ({'id-ID': {}, 'en-ID': {}}).",
+    )
+    parser.add_argument(
+        "--insert-db",
+        type=Path,
+        default=None,
+        help="Insert file JSON language pack tertentu ke Oracle DB (dengan preview & konfirmasi).",
+    )
+    parser.add_argument(
+        "--yes",
+        action="store_true",
+        help="Lewati prompt konfirmasi saat menggunakan --insert-db.",
+    )
+    parser.add_argument(
+        "--test-db",
+        action="store_true",
+        help="Uji koneksi ke Oracle DB dan akses tabel target sesuai konfigurasi .env.",
     )
     parser.add_argument(
         "--output-file",
@@ -403,6 +631,13 @@ def main(argv: Optional[list[str]] = None) -> None:
     """Titik masuk utama CLI."""
     configure_logging()
     args = build_arg_parser().parse_args(argv)
+    if args.test_db:
+        ok = test_oracle_connection()
+        sys.exit(0 if ok else 1)
+    if args.insert_db is not None:
+        ok = prompt_and_insert_to_oracle(args.insert_db, auto_confirm=args.yes)
+        sys.exit(0 if ok else 1)
+
     interactive_mode = not args.download and not args.merge
 
     logger.info("=" * 60)

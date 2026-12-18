@@ -1,6 +1,16 @@
 """Package POEditor Localization Manager."""
 
-from .cli import build_arg_parser, configure_logging, main, run_interactive_menu, select_languages_prompt, select_project
+from .cli import (
+    build_arg_parser,
+    configure_logging,
+    main,
+    prompt_and_insert_to_oracle,
+    run_interactive_menu,
+    select_languages_prompt,
+    select_local_json_file,
+    select_project,
+    test_oracle_connection,
+)
 from .client import POEditorClient
 from .config import FORMAT_TO_EXTENSION, POEditorConfig, parse_language_mapping
 from .extractor import (
@@ -20,18 +30,33 @@ from .extractor import (
     save_language_file,
     save_merged_localization,
 )
+from .oracle_db import (
+    OracleConfig,
+    OracleLanguagePackRepository,
+    ensure_maverick_target,
+    format_connection_test_result,
+    format_insert_preview,
+    is_maverick_name,
+    validate_language_pack_json,
+)
 
 __all__ = [
     "FORMAT_TO_EXTENSION",
+    "OracleConfig",
+    "OracleLanguagePackRepository",
     "POEditorClient",
     "POEditorConfig",
     "build_arg_parser",
     "build_multi_project_output_path",
     "build_project_output_path",
     "configure_logging",
+    "ensure_maverick_target",
     "extract_and_merge_localizations",
     "extract_and_merge_projects",
     "extract_localization",
+    "format_connection_test_result",
+    "format_insert_preview",
+    "is_maverick_name",
     "main",
     "merge_local_json_files",
     "merge_localizations",
@@ -40,11 +65,15 @@ __all__ = [
     "parse_localization_json",
     "prepare_output_directory",
     "print_summary",
+    "prompt_and_insert_to_oracle",
     "run_download",
     "run_interactive_menu",
     "sanitize_filename",
     "save_language_file",
     "save_merged_localization",
     "select_languages_prompt",
+    "select_local_json_file",
     "select_project",
+    "test_oracle_connection",
+    "validate_language_pack_json",
 ]

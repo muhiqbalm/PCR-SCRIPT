@@ -20,6 +20,7 @@ Skrip Python untuk terhubung dengan platform [POEditor](https://poeditor.com) me
 │       ├── config.py            # Konfigurasi .env & konstanta format
 │       ├── client.py            # Client HTTP POEditor API v2
 │       ├── extractor.py         # Unduh, ekstrak, dan gabung JSON localization
+│       ├── oracle_db.py         # Koneksi & insert language pack BLOB ke Oracle DB
 │       ├── cli.py               # Menu interaktif & parser argumen CLI
 │       └── check.py             # Utilitas troubleshooting API & environment
 ├── tests/
@@ -50,6 +51,15 @@ Skrip Python untuk terhubung dengan platform [POEditor](https://poeditor.com) me
    POEDITOR_PROJECT_ID=        # Opsional jika memilih project dari menu
    POEDITOR_EXPORT_TYPE=key_value_json
    POEDITOR_OUTPUT_DIR=language_packs
+
+   # Konfigurasi Oracle DB (jika ingin insert ke CONTENT.LANGUAGE_CONTENT_DATA)
+   ORACLE_HOST=localhost
+   ORACLE_PORT=1521
+   ORACLE_SERVICE_NAME=ORCLPDB1
+   ORACLE_USER=user_oracle_anda
+   ORACLE_PASSWORD=password_oracle_anda
+   ORACLE_CREATED_BY=SYSTEM
+   ORACLE_UPDATED_BY=SYSTEM
    ```
 
 4. *(Opsional)* Uji koneksi & token sebelum menjalankan program:
@@ -81,8 +91,10 @@ Menu yang tersedia:
    }
    ```
 2. **Extract & gabung localization dari 2 project ke satu JSON** — pilih 2 project POEditor berbeda, pilih bahasa dari masing-masing project, lalu gabungkan hasilnya menjadi satu file JSON (`language_packs/<Project1>_<Project2>.json`).
-3. **Lihat daftar project & bahasa** — cek semua project dan persentase terjemahan.
-4. **Keluar** — menutup program.
+3. **Insert file JSON Maverick dari `language_packs/` ke Oracle DB** — khusus untuk file project **Maverick** (misal `Maverick_R5.json`, `Maverick_R6.json`), lihat preview (`LANGUAGE_VERSION` terakhir → baru, `APPLICATION_DATA.LANGUAGE_PACK_VERSION`, jumlah key per bahasa, ukuran BLOB, `VERSION=1`, `CREATED_BY`/`UPDATED_BY`), lalu konfirmasi sebelum `INSERT` ke `CONTENT.LANGUAGE_CONTENT_DATA` dan `UPDATE` `LANGUAGE_PACK_VERSION` di `CONTENT.APPLICATION_DATA` dalam satu transaksi.
+4. **Test koneksi ke Oracle DB** — uji koneksi ke server Oracle DB, cek session user/database, dan verifikasi akses ke tabel `LANGUAGE_CONTENT_DATA` serta `APPLICATION_DATA`.
+5. **Lihat daftar project & bahasa** — cek semua project dan persentase terjemahan.
+6. **Keluar** — menutup program.
 
 ### 2. Mode CLI Langsung (Non-Interaktif / CI-CD)
 
@@ -95,6 +107,14 @@ Menu yang tersedia:
   python main.py --merge --output-file language_packs/localization.json
   ```
   Tambahkan `--lang-map id:id-ID,en:en-ID` jika kode di POEditor perlu dipetakan ke format target.
+- Uji koneksi ke Oracle DB langsung tanpa menu:
+  ```bash
+  python main.py --test-db
+  ```
+- Insert file JSON langsung ke Oracle DB (dengan preview & konfirmasi):
+  ```bash
+  python main.py --insert-db language_packs/Maverick_R6.json
+  ```
 
 ### 3. Dipanggil dari Kode Python
 
